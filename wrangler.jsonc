@@ -1,1 +1,15 @@
-baganet worker bot
+{
+  "name": "baganet-reply-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "observability": {
+    "enabled": true
+  }
+  // Google Sheets Q&A ကို cache သိမ်းချင်ရင် အောက်က KV binding ကို ဖွင့်သုံးနိုင်ပါတယ်
+  // "kv_namespaces": [
+  //   {
+  //     "binding": "QA_CACHE",
+  //     "id": "YOUR_KV_NAMESPACE_ID"
+  //   }
+  // ]
+}
