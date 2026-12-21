@@ -118,7 +118,7 @@ async function sendMessengerReply(recipientId, text, env) {
     return;
   }
 
-  const res = await fetch("https://graph.facebook.com/v21.0/me/messages", {
+  const res = await fetch("https://graph.facebook.com/v27.0/me/messages", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -141,7 +141,7 @@ async function sendWhatsAppReply(phoneNumberId, to, text, env) {
     return;
   }
 
-  const url = `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`;
+  const url = `https://graph.facebook.com/v27.0/${phoneNumberId}/messages`;
   const res = await fetch(url, {
     method: "POST",
     headers: {
