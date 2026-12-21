@@ -1,3 +1,14 @@
+const formattedQA = rows
+  .filter((row) => row.length >= 4 && row[2] && row[3])
+  .map((row) => {
+    const no = row[0]?.trim() || "";
+    const topic = row[1]?.trim() || "";
+    const question = row[2].trim();
+    const answer = row[3].trim();
+    return `${no}. [${topic}] မေးခွန်း: ${question}\n   အဖြေ: ${answer}`;
+  })
+  .join("\n\n");
+
 /**
  * Google Sheets API v4 မှ Q&A အချက်အလက်များကို ဖတ်ယူခြင်း
  * Required Secrets: GOOGLE_SHEET_ID, GOOGLE_API_KEY
