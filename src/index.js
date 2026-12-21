@@ -5,34 +5,36 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    // Health check endpoint
     if (request.method === "GET" && url.pathname === "/") {
       return new Response("Bagan-Net Reply Worker is running.", { status: 200 });
     }
 
-    // 1. Meta Webhook Verification (GET)
+    // Meta webhook verification
     if (request.method === "GET" && url.pathname === "/webhook") {
+      if (!env.META_VERIFY_TOKEN) {
+        return new Response("Webhook verification is not configured", { status: 503 });
+      }
       const mode = url.searchParams.get("hub.mode");
       const token = url.searchParams.get("hub.verify_token");
       const challenge = url.searchParams.get("hub.challenge");
 
-      if (mode === "subscribe" && token === env.META_VERIFY_TOKEN) {
+      if (mode === "subscribe" && token === env.META_VERIFY_TOKEN && challenge) {
         return new Response(challenge, { status: 200 });
       }
       return new Response("Forbidden: Verify token mismatch", { status: 403 });
     }
 
-    // 2. Incoming Webhook Event (POST)
+    // Meta webhook events
     if (request.method === "POST" && url.pathname === "/webhook") {
-      const rawBody = await request.text();
+      if (!env.META_APP_SECRET) {
+        return new Response("Webhook signature verification is not configured", { status: 503 });
+      }
 
-      // Signature စစ်ဆေးခြင်း (META_APP_SECRET ထည့်ထားမှသာ စစ်မည်)
-      if (env.META_APP_SECRET) {
-        const signature = request.headers.get("x-hub-signature-256");
-        const isValid = await verifyMetaSignature(rawBody, signature, env.META_APP_SECRET);
-        if (!isValid) {
-          return new Response("Invalid signature", { status: 401 });
-        }
+      const rawBody = await request.text();
+      const signature = request.headers.get("x-hub-signature-256");
+      const isValid = await verifyMetaSignature(rawBody, signature, env.META_APP_SECRET);
+      if (!isValid) {
+        return new Response("Invalid signature", { status: 401 });
       }
 
       let body;
@@ -42,9 +44,7 @@ export default {
         return new Response("Invalid JSON", { status: 400 });
       }
 
-      // Meta webhook timeout မဖြစ်အောင် background မှာ process လုပ်မယ်
       ctx.waitUntil(handleWebhookEvent(body, env));
-
       return new Response("EVENT_RECEIVED", { status: 200 });
     }
 
@@ -52,9 +52,6 @@ export default {
   }
 };
 
-/**
- * X-Hub-Signature-256 စစ်ဆေးခြင်း
- */
 async function verifyMetaSignature(rawBody, signatureHeader, appSecret) {
   if (!signatureHeader || !signatureHeader.startsWith("sha256=")) return false;
 
@@ -72,21 +69,21 @@ async function verifyMetaSignature(rawBody, signatureHeader, appSecret) {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 
-  return computedHash === expectedHash;
+  if (computedHash.length !== expectedHash.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < computedHash.length; i++) {
+    mismatch |= computedHash.charCodeAt(i) ^ expectedHash.charCodeAt(i);
+  }
+  return mismatch === 0;
 }
 
-/**
- * Messenger & WhatsApp Event များကို ခွဲခြားပြီး ပြန်ဖြေခြင်း
- */
 async function handleWebhookEvent(body, env) {
-  // --- Facebook Messenger ---
   if (body.object === "page") {
     for (const entry of body.entry || []) {
       for (const event of entry.messaging || []) {
         if (event.message?.text && !event.message?.is_echo) {
           const senderId = event.sender.id;
           const userText = event.message.text.trim();
-
           const qaData = await getSheetQAData(env);
           const reply = await generateAIReply(userText, qaData, env);
           await sendMessengerReply(senderId, reply, env);
@@ -95,7 +92,6 @@ async function handleWebhookEvent(body, env) {
     }
   }
 
-  // --- WhatsApp Cloud API ---
   if (body.object === "whatsapp_business_account") {
     for (const entry of body.entry || []) {
       for (const change of entry.changes || []) {
@@ -106,7 +102,6 @@ async function handleWebhookEvent(body, env) {
           if (msg.type === "text" && msg.text?.body) {
             const from = msg.from;
             const userText = msg.text.body.trim();
-
             const qaData = await getSheetQAData(env);
             const reply = await generateAIReply(userText, qaData, env);
             await sendWhatsAppReply(phoneNumberId, from, reply, env);
@@ -119,14 +114,16 @@ async function handleWebhookEvent(body, env) {
 
 async function sendMessengerReply(recipientId, text, env) {
   if (!env.FB_PAGE_ACCESS_TOKEN) {
-    console.error("FB_PAGE_ACCESS_TOKEN မရှိပါ။");
+    console.error("FB_PAGE_ACCESS_TOKEN is not configured.");
     return;
   }
 
-  const url = `https://graph.facebook.com/v21.0/me/messages?access_token=${env.FB_PAGE_ACCESS_TOKEN}`;
-  const res = await fetch(url, {
+  const res = await fetch("https://graph.facebook.com/v21.0/me/messages", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${env.FB_PAGE_ACCESS_TOKEN}`
+    },
     body: JSON.stringify({
       recipient: { id: recipientId },
       message: { text }
@@ -134,13 +131,13 @@ async function sendMessengerReply(recipientId, text, env) {
   });
 
   if (!res.ok) {
-    console.error("Messenger Send Error:", await res.text());
+    console.error("Messenger Send Error:", res.status, await res.text());
   }
 }
 
 async function sendWhatsAppReply(phoneNumberId, to, text, env) {
   if (!env.WHATSAPP_ACCESS_TOKEN || !phoneNumberId) {
-    console.error("WHATSAPP_ACCESS_TOKEN သို့မဟုတ် phoneNumberId မရှိပါ။");
+    console.error("WHATSAPP_ACCESS_TOKEN or phoneNumberId is not configured.");
     return;
   }
 
@@ -160,6 +157,6 @@ async function sendWhatsAppReply(phoneNumberId, to, text, env) {
   });
 
   if (!res.ok) {
-    console.error("WhatsApp Send Error:", await res.text());
+    console.error("WhatsApp Send Error:", res.status, await res.text());
   }
 }
